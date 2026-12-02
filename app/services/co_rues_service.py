@@ -123,6 +123,76 @@ def _try_format_c(text: str) -> Optional[LegalRepresentative]:
     )
 
 
+# Words of the CARGO column that sit beside a wrapped name ("Legal   Rincon Tovar").
+_ROLE_WORDS = {"legal", "principal", "suplente", "asuntos", "especiales", "judiciales",
+               "administrativos", "para", "efectos", "y"}
+
+# Words that open the next section or record, never part of a name.
+_HEADING_WORDS = {"certifica", "facultades", "limitaciones", "funciones", "representante",
+                  "representantes", "sociedad", "por", "acta", "documento", "inscrita",
+                  "inscrito", "designacion", "designación", "nombramientos"}
+
+# Lowercase words that can sit inside a name ("Garcia de la Rosa").
+_NAME_PARTICLES = {"de", "del", "la", "las", "los"}
+
+
+def _wrapped_name(block: str, raw_id: str) -> str:
+    """Name words that RUES wrapped onto the lines under the ID line.
+
+    RUES prints CARGO and NOMBRE as two columns, so a long name continues on the
+    next line, beside the rest of the role or indented under the name column:
+
+        Representante     Laura            Marcela  C.C. No. 10000001
+        Legal             Rincon Tovar
+
+        REPRESENTANTE LEGAL ANDREA JULIANA C.C. 1.000.000.004
+                                   SALCEDO
+        CERTIFICA
+
+    A wrapped line starts with a role word or is indented. The first line that is
+    neither, a blank line, or a line with a heading word, a lowercase word or a
+    number ends the name; that line adds nothing.
+    """
+    lines = block.split("\n")
+    start = next((i for i, line in enumerate(lines) if raw_id in line), None)
+    if start is None:
+        return ""
+
+    # The rest of the ID line counts as well ("... C.C. 1.000.005 PRINCIPAL GOMEZ").
+    id_line = lines[start]
+    segments = [id_line[id_line.index(raw_id) + len(raw_id):]]
+    for line in lines[start + 1:]:
+        tokens = line.split()
+        if not tokens:
+            break
+        if not line[0].isspace() and tokens[0].lower() not in _ROLE_WORDS:
+            break
+        segments.append(line)
+
+    words = []
+    in_parens = False
+    for segment in segments:
+        segment_words = []
+        for token in segment.split():
+            if token.startswith("("):
+                in_parens = True
+            if in_parens:
+                in_parens = not token.endswith(")")
+                continue
+            if token.lower() in _ROLE_WORDS:
+                continue
+            not_a_name = (
+                token.lower() in _HEADING_WORDS
+                or not token.replace("-", "").isalpha()
+                or (token[0].islower() and token not in _NAME_PARTICLES)
+            )
+            if not_a_name:
+                return " ".join(words)
+            segment_words.append(token)
+        words.extend(segment_words)
+    return " ".join(words)
+
+
 def _parse_legal_rep(text: str) -> Optional[LegalRepresentative]:
     """Extract the Representante Legal (preferably Gerente) from free-text.
 
@@ -186,13 +256,12 @@ def _parse_legal_rep(text: str) -> Optional[LegalRepresentative]:
 
     # Format D: REPRESENTANTE LEGAL <Name> C.C. <ID_with_dots> [PRINCIPAL] [MoreName]
     # When lines are joined: "REPRESENTANTE LEGAL JUAN DAVID HERNANDEZ C.C. 98.696.103 PRINCIPAL BETANCUR"
+    # The wrapped part of the name is read by _wrapped_name.
     pattern_d = (
         r"REPRESENTANTE\s+LEGAL\s+"
         r"(.+?)\s+"
         r"(C\.C\.|N\.I\.T\.|C\.E\.)\s*"
         r"([\d][\d.]+[\d])"
-        r"(?:\s+PRINCIPAL)?"
-        r"((?:\s+[A-ZÁÉÍÓÚÑ]{2,})*)"
     )
 
     # Format E: Gerente General <Name> C.C./C.E./P.P. No. <ID> [Continuation name]
@@ -264,6 +333,9 @@ def _parse_legal_rep(text: str) -> Optional[LegalRepresentative]:
         if match:
             sub_role = match.group(4)
             name = re.sub(r"\s+", " ", match.group(1)).strip()
+            extra_name = _wrapped_name(block, match.group(3))
+            if extra_name:
+                name = name + " " + extra_name
             result = {
                 "role": f"Representante Legal ({sub_role})" if sub_role else "Representante Legal",
                 "name": name,
@@ -311,7 +383,7 @@ def _parse_legal_rep(text: str) -> Optional[LegalRepresentative]:
             raw_name = match.group(1).strip()
             id_type = match.group(2).strip()
             raw_id = match.group(3).strip()
-            extra_name = match.group(4).strip() if match.group(4) else ""
+            extra_name = _wrapped_name(block, raw_id)
 
             # Combine name parts
             full_name = raw_name
