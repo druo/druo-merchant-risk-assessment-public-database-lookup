@@ -14,7 +14,7 @@ import re
 import time
 from typing import Optional
 
-from playwright.async_api import Page, TimeoutError as PlaywrightTimeout
+from playwright.async_api import Locator, Page, TimeoutError as PlaywrightTimeout
 
 from app.config import settings
 from app.models.enums import Country, RegistrationStatus
@@ -30,6 +30,34 @@ from app.services.fingerprint import random_fingerprint
 logger = logging.getLogger(__name__)
 
 RUES_SEARCH_URL = "https://www.rues.org.co/buscar/RM/{nit}"
+
+# RUES shows a driver.js guided tour ("Buscar 1/4") on the results page. Its overlay
+# covers the page and swallows clicks, so the click on "Ver información" waited out
+# Playwright's default 30s and every lookup came back as a timeout. The tour may be
+# there or not, and may show up after the page loaded.
+TOUR_OVERLAY_SELECTOR = ".driver-overlay"
+TOUR_CLOSE_SELECTOR = ".driver-popover-close-btn"
+
+
+async def _close_guided_tour(overlay: Locator) -> None:
+    """Close the tour with its X; fall back to Escape, which driver.js also honours."""
+    page = overlay.page
+    close_button = page.locator(TOUR_CLOSE_SELECTOR)
+    if await close_button.count() > 0 and await close_button.first.is_visible():
+        await close_button.first.click()
+    else:
+        await page.keyboard.press("Escape")
+    logger.info("RUES mostro el tour guiado; cerrado para seguir con la consulta")
+
+
+async def dismiss_guided_tour_when_shown(page: Page) -> None:
+    """Close RUES's guided tour whenever it blocks an action on `page`.
+
+    Playwright checks for the overlay before every click, so this covers the tour
+    showing on load, showing late, showing again after a new search, or not
+    showing at all (then the handler never runs and costs nothing).
+    """
+    await page.add_locator_handler(page.locator(TOUR_OVERLAY_SELECTOR), _close_guided_tour)
 
 
 def _parse_status(raw: str) -> RegistrationStatus:
@@ -574,6 +602,7 @@ class CoRuesService(BaseLookupService):
         timeout = settings.scraping_timeout
 
         try:
+            await dismiss_guided_tour_when_shown(page)
             result = await self._do_lookup(page, tax_id, timeout, errors)
             elapsed = round(time.monotonic() - start, 2)
             logger.info("[NIT=%s] Lookup completado en %ss | found=%s errors=%s",
