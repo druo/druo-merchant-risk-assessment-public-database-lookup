@@ -34,6 +34,7 @@ RESULTS_PAGE = """
   </div>
   <script>
     window.tourClosed = 0;
+    window.escapeCloses = true;
     function destroyTour() {
       document.body.classList.remove('driver-active');
       document.querySelectorAll('.driver-overlay, .driver-popover').forEach(e => e.remove());
@@ -59,7 +60,7 @@ RESULTS_PAGE = """
       document.body.appendChild(popover);
     }
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.querySelector('.driver-overlay')) destroyTour();
+      if (window.escapeCloses && e.key === 'Escape' && document.querySelector('.driver-overlay')) destroyTour();
     });
   </script>
 </body></html>
@@ -139,6 +140,16 @@ class TestTourInTheBrowser:
 
             await page.set_content(RESULTS_PAGE)
             await page.evaluate("showTour(true)")
+            await page.click(DETAIL_LINK, timeout=5000)
+
+            assert await page.title() == "detalle"
+            assert await tour_closed(page) == 1
+
+    async def test_tour_that_ignores_escape_is_closed_with_its_x(self):
+        async with results_page() as page:
+            await page.evaluate("window.escapeCloses = false; showTour(true)")
+            await dismiss_guided_tour_when_shown(page)
+
             await page.click(DETAIL_LINK, timeout=5000)
 
             assert await page.title() == "detalle"
