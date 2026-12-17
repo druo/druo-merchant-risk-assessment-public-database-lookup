@@ -41,6 +41,7 @@ app/
 tests/
   test_nit_validator.py          # Validador de NIT/cedula
   test_rues_empty_vs_timeout.py  # "RUES sin resultados" vs "RUES no respondio"
+  test_rues_guided_tour.py       # Tour guiado de RUES (driver.js): con tour, sin tour, tarde, Escape (Chromium real, sin red)
   test_response_charset.py       # Content-Type con charset=utf-8
   test_rut_validator.py          # Validador de RUT
   test_cl_sii_service.py         # Parseo del JSON del SII y flujo (sala de espera, timeouts, captcha)
@@ -95,6 +96,7 @@ Un `tax_id` con formato invalido responde `422` antes de abrir el navegador (`NI
 
 - **10 digitos sin guion es ambiguo:** puede ser una cedula de 10 digitos o un NIT de 9 con el DV pegado. El validador no recorta nada; el servicio busca el numero completo y, solo si RUES contesto sin resultados, reintenta con los primeros 9 digitos.
 - **Persona natural (cedula):** el representante legal se arma con el titular de "Informacion general", porque la pestana "Representante legal" sale vacia. Las empresas (NIT) siguen leyendo esa pestana.
+- **Tour guiado:** RUES muestra un tour de driver.js ("Buscar 1/4") en la pagina de resultados. Su capa tapa la pagina y se come el clic en "Ver informacion" (antes: `Timeout al consultar RUES` en ~32 s con cualquier NIT). El servicio registra `page.add_locator_handler` sobre `.driver-overlay`: antes de cada accion, si el tour esta visible lo cierra con su X (o Escape); si no aparece, no hace nada ni suma tiempo.
 - **"Sin resultados" no es lo mismo que "no respondio":** si RUES contesta y no tiene el identificador, `found: false` con `errors: []`. Si RUES no responde, `found: false` con `errors: ["RUES no respondio (45000ms)"]`. El consumidor distingue por `errors`, no por `found`.
 
 ### Peru (SUNAT)
